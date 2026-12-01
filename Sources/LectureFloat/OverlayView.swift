@@ -7,6 +7,7 @@ struct OverlayView: View {
     var onDrag: (Bool) -> Void = { _ in }    // true while dragging, false at the end
     var onHide: () -> Void = {}         // hide the overlay; the app keeps running in the background
     var onQuit: () -> Void = {}         // quit the app (saves first) and show the record in Finder
+    var onResize: (Bool) -> Void = { _ in }  // bottom-right grip: true while dragging
 
     // Note: no @State here — it's a macro, and the SwiftUI macro plugin only ships with Xcode.
     private var hovering: Bool { model.hovering }
@@ -26,9 +27,17 @@ struct OverlayView: View {
                     if hovering && !model.locked { Toolbar(model: model, onHide: onHide, onQuit: onQuit) }
                 }
                 Spacer(minLength: 0)
-                if let b = model.banner { BannerView(text: b, model: model) }
+                ZStack(alignment: .bottomTrailing) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        if let b = model.banner { BannerView(text: b, model: model) }
+                        Spacer(minLength: 0)
+                    }
+                    if hovering && !model.locked { ResizeGrip(onResize: onResize) }
+                }
             }
             .padding(7)
+            if model.showHelp { HelpView(model: model) }
         }
         .contentShape(Rectangle())
         .onHover { model.hovering = $0 }
@@ -114,7 +123,7 @@ struct CardView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.white)
-                        .padding(.trailing, 12)
+                        .padding(.trailing, 30)          // clear of the resize grip in the corner
                     }
                 }
             }
@@ -253,6 +262,8 @@ struct Toolbar: View {
             button("textformat.size.smaller", "字号减小") { model.fontSize = max(12, model.fontSize - 2) }
             button("textformat.size.larger", "字号增大") { model.fontSize = min(48, model.fontSize + 2) }
             button(model.showEnglish ? "character.bubble.fill" : "character.bubble", model.showEnglish ? "隐藏英文原文" : "显示英文原文") { model.showEnglish.toggle() }
+            button("character.book.closed", "术语表：查看 / 搜索 / 添加 / 导入") { model.openTermsWindow?() }
+            button("keyboard", "快捷键与按钮说明") { model.showHelp.toggle() }
             button("lock.open", "锁定：鼠标穿透（⌃⌥L 解锁）") { model.locked = true }
             button("eye.slash", "隐藏悬浮窗，后台继续运行（按 ⌃⌥F 或再次打开 App 显示）") { onHide() }
             button("power", model.isRecording ? "退出软件（录音中：再点一次确认，会先保存），并打开记录所在文件夹" : "退出软件，并打开记录所在文件夹") { onQuit() }
@@ -289,5 +300,99 @@ struct BannerView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Color.white.opacity(0.16), in: Capsule())
+    }
+}
+
+/// Bottom-right handle: drag to resize the floating window (the window edges work too).
+struct ResizeGrip: View {
+    let onResize: (Bool) -> Void
+    var body: some View {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white.opacity(0.75))
+            .frame(width: 22, height: 22)
+            .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+            .pointerStyle(.frameResize(position: .bottomTrailing))
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { _ in onResize(true) }
+                    .onEnded { _ in onResize(false) }
+            )
+            .help("拖动调整悬浮窗大小（也可以拖窗口边缘，或按 ⌃⌥= 放大、⌃⌥- 缩小）")
+    }
+}
+
+/// Shortcuts and what every toolbar button does. Opened with the ⌨ button or from the menu bar.
+struct HelpView: View {
+    @ObservedObject var model: AppModel
+
+    static let shortcuts: [(String, String)] = [
+        ("⌃⌥S", "开始录音 / 停止并保存"),
+        ("⌃⌥F", "显示 / 隐藏悬浮窗（隐藏后在后台继续运行、继续录音）"),
+        ("⌃⌥L", "锁定 / 解锁悬浮窗（锁定后鼠标点击会穿透到下面的窗口）"),
+        ("⌃⌥=", "放大悬浮窗"),
+        ("⌃⌥-", "缩小悬浮窗"),
+    ]
+    static let buttons: [(String, String)] = [
+        ("play.fill", "开始录音；录音中变成 ■，点一下停止并保存"),
+        ("rectangle.3.group", "切换样式：双语卡片 → 字幕条 → 只显示中文"),
+        ("textformat.size.smaller", "字号减小"),
+        ("textformat.size.larger", "字号增大"),
+        ("character.bubble", "显示 / 隐藏英文原文"),
+        ("character.book.closed", "术语表：查看、搜索、添加、导入专业术语"),
+        ("keyboard", "打开这张说明"),
+        ("lock.open", "锁定（鼠标穿透），按 ⌃⌥L 解锁"),
+        ("eye.slash", "隐藏悬浮窗，后台继续运行"),
+        ("power", "退出：先保存，再在访达里选中最新的记录"),
+    ]
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.06))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    section("快捷键", note: "在任何 App 里都能用 · ⌃ = Control，⌥ = Option")
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                        ForEach(Self.shortcuts, id: \.0) { key, text in
+                            GridRow {
+                                Text(key).font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+                                Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+                            }
+                        }
+                    }
+                    section("工具栏按钮", note: "鼠标移到悬浮窗上出现，从左到右")
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                        ForEach(Self.buttons, id: \.0) { symbol, text in
+                            GridRow {
+                                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 20)
+                                Text(text).font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+                            }
+                        }
+                    }
+                    section("其他", note: nil)
+                    Text("拖动空白处移动悬浮窗 · 拖右下角 ↘ 或窗口边缘调整大小 · 双语卡片可以滚动回看，往上翻时点「回到最新」继续跟随")
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { model.showHelp = false } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(9)
+            .help("关闭说明")
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func section(_ title: String, note: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            if let note { Text(note).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)) }
+        }
     }
 }

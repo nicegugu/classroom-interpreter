@@ -38,6 +38,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: URL?
     @Published var locked = false
     @Published var hovering = false     // mouse over the overlay → show its toolbar
+    @Published var showHelp = false     // shortcuts / buttons card over the overlay
+    var openTermsWindow: (() -> Void)?  // set by AppDelegate
     /// Card view keeps scrolling to the newest line until the user scrolls up; scrolling back to the bottom resumes it.
     @Published var followLive = true
     var scrolledToBottom = true         // updated on every scroll; not @Published to avoid re-render loops

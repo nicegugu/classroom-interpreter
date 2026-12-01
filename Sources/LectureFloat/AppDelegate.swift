@@ -6,6 +6,7 @@ import Combine
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let model = AppModel()
     private var panel: PanelController!
+    private var terms: TermsWindowController!
     private var statusItem: NSStatusItem!
     private var bag = Set<AnyCancellable>()
 
@@ -13,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Paths.installDefaults()
         panel = PanelController(model: model)
         panel.show()
+        terms = TermsWindowController(model: model)
+        model.openTermsWindow = { [weak self] in self?.terms.show() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
@@ -26,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.model.locked.toggle()
             if !self.model.locked { self.panel.show() }
         }
+        HotKeys.register(id: 4, keyCode: kVK_ANSI_Equal) { [weak self] in self?.panel.scale(1.15) }
+        HotKeys.register(id: 5, keyCode: kVK_ANSI_Minus) { [weak self] in self?.panel.scale(1 / 1.15) }
 
         model.$locked.sink { [weak self] in self?.panel.setLocked($0) }.store(in: &bag)
         model.$hideFromCapture.sink { [weak self] in self?.panel.setHideFromCapture($0) }.store(in: &bag)
@@ -75,6 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(item("显示悬浮窗", #selector(toggleVisible), key: "f", on: panel.isVisible))
         menu.addItem(item("锁定悬浮窗（鼠标穿透）", #selector(toggleLock), key: "l", on: m.locked))
+        menu.addItem(submenu("悬浮窗大小", [
+            item("放大", #selector(enlarge), key: "="),
+            item("缩小", #selector(shrink), key: "-"),
+            .separator(),
+        ] + PanelController.SizePreset.allCases.enumerated().map { i, p in
+            item(p.title, #selector(applyPreset(_:)), value: i)
+        }))
         menu.addItem(submenu("显示样式", DisplayMode.allCases.map { mode in
             item(mode.title, #selector(setMode(_:)), on: m.mode == mode, value: mode.rawValue)
         }))
@@ -95,6 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         courseItems.append(.separator())
         courseItems.append(item("打开术语表文件夹…", #selector(openTerms)))
         menu.addItem(submenu("课程术语表：\(m.course.name)", courseItems))
+        menu.addItem(item("术语表管理（查看 / 导入）…", #selector(showTermsWindow)))
+        menu.addItem(item("快捷键与按钮说明…", #selector(showHelp)))
         menu.addItem(.separator())
 
         let last = item("打开最近的记录", #selector(openLast))
@@ -131,6 +145,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleRecording() { model.toggleRecording() }
     @objc private func toggleVisible() { panel.toggleVisible() }
+    @objc private func enlarge() { panel.scale(1.15) }
+    @objc private func shrink() { panel.scale(1 / 1.15) }
+    @objc private func applyPreset(_ s: NSMenuItem) {
+        if let i = s.representedObject as? Int { panel.apply(PanelController.SizePreset.allCases[i]) }
+    }
+    @objc private func showTermsWindow() { terms.show() }
+    @objc private func showHelp() { model.locked = false; panel.show(); model.showHelp = true }
     @objc private func toggleLock() { model.locked.toggle(); if !model.locked { panel.show() } }
     @objc private func toggleEnglish() { model.showEnglish.toggle() }
     @objc private func toggleCapture() { model.hideFromCapture.toggle() }
