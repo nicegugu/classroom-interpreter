@@ -1,0 +1,61 @@
+# AI 术语表：英文<TAB>中文译法（"=" 表示保留英文）
+LLM	=
+large language model	大语言模型
+Transformer	=
+token	=
+tokenizer	分词器
+byte pair encoding	字节对编码
+BPE	=
+embedding	嵌入
+positional encoding	位置编码
+self-attention	自注意力
+multi-head attention	多头注意力
+attention	注意力
+softmax	=
+feed-forward network	前馈网络
+GELU	=
+ReLU	=
+residual connection	残差连接
+LayerNorm	=
+logits	=
+vocabulary	词表
+cross-entropy loss	交叉熵损失
+backpropagation	反向传播
+gradient descent	梯度下降
+gradient	梯度
+AdamW	=
+optimizer	优化器
+learning rate	学习率
+warmup	预热
+overfitting	过拟合
+dropout	=
+weight decay	权重衰减
+regularization	正则化
+pre-training	预训练
+fine-tuning	微调
+fine-tune	微调
+instruction data	指令数据
+LoRA	=
+low-rank	低秩
+RLHF	=
+reward model	奖励模型
+policy	策略
+PPO	=
+DPO	=
+inference	推理
+KV cache	=
+quantization	量化
+LLaMA	=
+temperature	温度
+top-p	=
+hallucination	幻觉
+retrieval-augmented generation	检索增强生成
+RAG	=
+vector database	向量数据库
+chain-of-thought	思维链
+prompting	提示
+mixture of experts	混合专家
+perplexity	困惑度
+benchmark	基准测试
+BERT	=
+GPT	=

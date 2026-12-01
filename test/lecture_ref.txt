@@ -1,0 +1,25 @@
+Good morning everyone, today we're going to talk about how large language models actually work.
+Almost every modern LLM is based on the Transformer architecture from the paper Attention Is All You Need.
+The input text is first split into tokens by a tokenizer, usually using byte pair encoding, or BPE.
+Each token is mapped to an embedding vector, and we add a positional encoding so the model knows the order.
+The core idea is self-attention: every token computes a query, a key, and a value.
+We take the dot product of the query and the key, scale it, and apply a softmax to get the attention weights.
+In practice we use multi-head attention, so the model can attend to different patterns at the same time.
+Each block also has a feed-forward network with a GELU activation, plus a residual connection and LayerNorm.
+At the very end, the model outputs logits over the whole vocabulary.
+We train it with a cross-entropy loss, and backpropagation gives us the gradient for every parameter.
+Then we update the weights with gradient descent, typically using the AdamW optimizer with a learning rate warmup.
+If the model memorizes the training set, it's overfitting, so we use dropout and weight decay as regularization.
+After pre-training, we usually fine-tune the model on instruction data.
+Full fine-tuning is expensive, so a popular alternative is LoRA, which only trains small low-rank matrices.
+To align the model with human preferences, OpenAI used RLHF: first we train a reward model, then we optimize the policy with PPO.
+A simpler alternative is DPO, which skips the reward model entirely.
+At inference time, the KV cache stores the keys and values so we don't recompute them for every new token.
+We can also apply quantization, for example four-bit weights, to run models like LLaMA on a laptop.
+When sampling, the temperature and top-p parameters control how random the output is.
+One big problem is hallucination, where the model confidently makes up facts.
+Retrieval-augmented generation, or RAG, reduces this by fetching relevant documents from a vector database.
+Another trick is chain-of-thought prompting, which asks the model to reason step by step.
+Some recent models use a mixture of experts, where only a few experts are active for each token.
+We evaluate language models with metrics like perplexity, and compare them on benchmarks.
+For next week, please read the BERT paper and compare it with GPT.

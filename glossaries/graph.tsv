@@ -1,0 +1,42 @@
+# 课程术语表：图数据库 / Graph Data Science（英文<TAB>中文，"=" 保留英文）
+Neo4j	=
+Neo4j Aura	=
+AuraDB	=
+Graph Data Science	图数据科学
+GDS	=
+GDS library	GDS 库
+Cypher	=
+Cypher query	Cypher 查询
+query	查询
+graph	图
+graph projection	图投影
+projection	投影
+in-memory graph	内存图
+node	节点
+relationship	关系
+edge	边
+property	属性
+label	标签
+weight	权重
+PageRank	=
+Louvain	=
+community detection	社区检测
+centrality	中心性
+degree centrality	度中心性
+betweenness centrality	介数中心性
+shortest path	最短路径
+Python	=
+Python script	Python 脚本
+client ID	客户端 ID
+client secret	客户端密钥
+credentials	凭证
+instance ID	实例 ID
+username	用户名
+password	密码
+API	=
+session	会话
+stream mode	流模式
+Jupyter notebook	=
+pip install	=
+taxi zone	出租车区域
+trips	行程

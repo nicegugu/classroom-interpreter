@@ -1,0 +1,15 @@
+# Build output
+.build/
+*.app/
+.swiftpm/
+
+# Recordings, transcripts and logs from real lectures — personal data, never commit
+out/
+Records/
+
+# Generated test audio (scripts/make_audio.sh recreates it)
+test/*.wav
+test/lecture_tts.txt
+
+# macOS
+.DS_Store

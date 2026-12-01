@@ -1,0 +1,34 @@
+# 识别后纠错表：正则（不区分大小写）<TAB>替换为[<TAB>hint]
+# 第三列写 hint 的规则不直接改原文，只在翻译时提示大模型"这个词可能是 X"，由它结合上下文判断。
+\bLauras?\b	LoRA
+\bKV cash\b	KV cache
+\b(atom|adam) ?W\b	AdamW
+\bsoft ?max\b	softmax
+\bsoft mac\b	softmax
+\blayer norm\b	LayerNorm
+\bmulti ?head\b	multi-head
+\bback propagation\b	backpropagation
+\bcross entropy\b	cross-entropy
+\bfeed ?forward\b	feed-forward
+\bover fitting\b	overfitting
+\bfine tuning\b	fine-tuning
+\blearning rate warm up\b	learning rate warmup
+\b(byte|bike|by|my) ?pa(ir|irs|rent|renting|iring)\w* ?(en)?coding\b	byte pair encoding
+\bthe bird (paper|model)\b	the BERT $1
+\b(lodges|lodge it's)\b	logits
+\bllamas?\b	LLaMA
+\bOpen AI\b	OpenAI
+\bretrieve all augmented\b	retrieval-augmented
+\brag\b	RAG
+\bfor[ -]?(big|bit) (weights|quantization)\b	four-bit $2
+\bsmaller rank\b	small low-rank
+\blow rank\b	low-rank
+\btop P\b	top-p
+\bchain of thought\b	chain-of-thought
+\b1st\b	first
+\bdiameters?\b	parameter	hint
+\bG ?LU\b	GELU	hint
+\bbird\b	BERT	hint
+\blame\b	LLaMA	hint
+\bcash\b	cache	hint
+\bleonor\b	LayerNorm	hint

@@ -1,0 +1,135 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let model = AppModel()
+    private var panel: PanelController!
+    private var statusItem: NSStatusItem!
+    private var bag = Set<AnyCancellable>()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Paths.installDefaults()
+        panel = PanelController(model: model)
+        panel.show()
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        HotKeys.register(id: 1, keyCode: kVK_ANSI_S) { [weak self] in self?.model.toggleRecording() }
+        HotKeys.register(id: 2, keyCode: kVK_ANSI_F) { [weak self] in self?.panel.toggleVisible() }
+        HotKeys.register(id: 3, keyCode: kVK_ANSI_L) { [weak self] in
+            guard let self else { return }
+            self.model.locked.toggle()
+            if !self.model.locked { self.panel.show() }
+        }
+
+        model.$locked.sink { [weak self] in self?.panel.setLocked($0) }.store(in: &bag)
+        model.$hideFromCapture.sink { [weak self] in self?.panel.setHideFromCapture($0) }.store(in: &bag)
+        model.$phase.sink { [weak self] in self?.updateIcon($0) }.store(in: &bag)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.isRecording else { return .terminateNow }
+        Task {
+            await model.stop()       // save the lecture before quitting
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    private func updateIcon(_ phase: AppModel.Phase) {
+        let name = phase == .recording ? "record.circle.fill" : "captions.bubble"
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "课堂同传")
+        img?.isTemplate = phase != .recording
+        statusItem.button?.image = img
+        statusItem.button?.contentTintColor = phase == .recording ? .systemRed : nil
+    }
+
+    // MARK: Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let m = model
+
+        let rec = item(m.isRecording ? "停止并保存" : "开始录音", #selector(toggleRecording), key: "s")
+        rec.isEnabled = !m.isBusy
+        menu.addItem(rec)
+        if m.isRecording {
+            menu.addItem(disabled("录音中 \(LectureCoreClock.string(m.elapsed)) · \(m.course.name)"))
+        }
+        menu.addItem(.separator())
+
+        menu.addItem(item("显示悬浮窗", #selector(toggleVisible), key: "f", on: panel.isVisible))
+        menu.addItem(item("锁定悬浮窗（鼠标穿透）", #selector(toggleLock), key: "l", on: m.locked))
+        menu.addItem(submenu("显示样式", DisplayMode.allCases.map { mode in
+            item(mode.title, #selector(setMode(_:)), on: m.mode == mode, value: mode.rawValue)
+        }))
+        menu.addItem(submenu("字号", [14, 16, 18, 20, 24, 28, 32, 40].map { size in
+            item("\(size)", #selector(setFontSize(_:)), on: Int(m.fontSize) == size, value: size)
+        }))
+        menu.addItem(submenu("背景不透明度", [0.3, 0.45, 0.6, 0.75, 0.9].map { v in
+            item("\(Int(v * 100))%", #selector(setOpacity(_:)), on: abs(m.bgOpacity - v) < 0.01, value: v)
+        }))
+        menu.addItem(item("显示英文原文", #selector(toggleEnglish), on: m.showEnglish))
+        menu.addItem(item("共享屏幕时隐藏悬浮窗", #selector(toggleCapture), on: m.hideFromCapture))
+        menu.addItem(.separator())
+
+        var courseItems = Paths.courses().map { c in
+            item(c.name, #selector(setCourse(_:)), on: m.courseID == c.id, value: c.id)
+        }
+        if m.isRecording { courseItems.forEach { $0.isEnabled = false } }
+        courseItems.append(.separator())
+        courseItems.append(item("打开术语表文件夹…", #selector(openTerms)))
+        menu.addItem(submenu("课程术语表：\(m.course.name)", courseItems))
+        menu.addItem(.separator())
+
+        let last = item("打开最近的记录", #selector(openLast))
+        last.isEnabled = m.lastRecord != nil
+        menu.addItem(last)
+        menu.addItem(item("打开记录文件夹", #selector(openRecords)))
+        menu.addItem(.separator())
+        menu.addItem(item("退出课堂同传", #selector(quit), key: "q", modifiers: [.command]))
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = [.control, .option],
+                      on: Bool = false, value: Any? = nil) -> NSMenuItem {
+        let it = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if !key.isEmpty { it.keyEquivalentModifierMask = modifiers }
+        it.target = self
+        it.state = on ? .on : .off
+        it.representedObject = value
+        return it
+    }
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        it.isEnabled = false
+        return it
+    }
+
+    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        items.forEach { sub.addItem($0) }
+        parent.submenu = sub
+        return parent
+    }
+
+    @objc private func toggleRecording() { model.toggleRecording() }
+    @objc private func toggleVisible() { panel.toggleVisible() }
+    @objc private func toggleLock() { model.locked.toggle(); if !model.locked { panel.show() } }
+    @objc private func toggleEnglish() { model.showEnglish.toggle() }
+    @objc private func toggleCapture() { model.hideFromCapture.toggle() }
+    @objc private func setMode(_ s: NSMenuItem) { if let v = s.representedObject as? String, let m = DisplayMode(rawValue: v) { model.mode = m } }
+    @objc private func setFontSize(_ s: NSMenuItem) { if let v = s.representedObject as? Int { model.fontSize = Double(v) } }
+    @objc private func setOpacity(_ s: NSMenuItem) { if let v = s.representedObject as? Double { model.bgOpacity = v } }
+    @objc private func setCourse(_ s: NSMenuItem) { if let v = s.representedObject as? String { model.courseID = v } }
+    @objc private func openTerms() { model.openTermsFolder() }
+    @objc private func openLast() { model.openLastRecord() }
+    @objc private func openRecords() { model.openRecordsFolder() }
+    @objc private func quit() { NSApp.terminate(nil) }
+}

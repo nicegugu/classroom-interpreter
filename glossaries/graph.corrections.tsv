@@ -1,0 +1,24 @@
+# 课程纠错表：图数据库 / Graph Data Science（从第一次实验课录音里整理）
+# 正则（不区分大小写）<TAB>替换为[<TAB>hint]
+\b(craft|crafted|graft|graph) (data )?science\b	Graph Data Science
+\b(crap|craft|graft) projection\b	graph projection
+\b(your|you're|do your) ?(4|for) ?J\b	Neo4j
+\bcipher (queen|queries|query)\b	Cypher queries
+\bcipher\b	Cypher
+\biPhone program\b	Python program
+\bbike on (a )?shell\b	Python shell
+\bbike on\b	Python
+\bclimate ID\b	client ID
+\bclient potentials\b	client credentials
+\btax file\b	text file
+\bInsta'?s ID\b	instance ID
+\bseion\b	session
+\bATI\b	API
+\b(4|for) J\b	Neo4j	hint
+\b(readies|twinies|critiers)\b	queries	hint
+\bpotentials\b	credentials	hint
+\blow end\b	Louvain	hint
+\bcentral notes\b	centrality	hint
+\bdata (size|sites)\b	Data Science	hint
+\b(crap|craft|graft|brush|ground)\b	graph	hint
+\bcircuit\b	secret	hint
