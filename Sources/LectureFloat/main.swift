@@ -87,6 +87,24 @@ func renderSnapshots(to dir: String) {
     hover.hovering = true
     save("7_toolbar_hover", hover)
 
+    // Small windows: text and chrome must shrink with the window; reading back must still work.
+    for (name, size) in [("10_small_min", CGSize(width: 320, height: 90)), ("11_small", CGSize(width: 420, height: 130))] {
+        let s = AppModel()
+        s.mode = .card
+        s.loadSample(partial: "and if I run this I get this result, okay, so", extra: 20)
+        save(name, s, size: size)
+        let r = AppModel()
+        r.mode = .card
+        r.hovering = true
+        r.loadSample(partial: "", extra: 20)
+        save(name + "_readback", r, size: size) { host in
+            if let sv = scrollView(in: host) {
+                sv.contentView.scroll(to: NSPoint(x: 0, y: 40))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+        }
+    }
+
     // Shortcuts / buttons card.
     let help = AppModel()
     help.showHelp = true
@@ -138,7 +156,38 @@ func renderSnapshots(to dir: String) {
     for _ in 0..<30 { pc.scale(1.15) }; print("size max  :", fr(pc.panel.frame), "screen", fr(NSScreen.main?.visibleFrame ?? .zero))
 }
 
+/// Moves an invisible panel toward each screen edge the way dragging does, and prints where it actually lands.
+@MainActor
+func dragTest() {
+    let pc = PanelController(model: AppModel())
+    pc.panel.alphaValue = 0
+    pc.panel.ignoresMouseEvents = true
+    pc.panel.setFrame(NSRect(x: 300, y: 300, width: 600, height: 180), display: false)
+    pc.panel.orderFrontRegardless()
+    let vf = NSScreen.main!.visibleFrame, sf = NSScreen.main!.frame
+    print("screen", sf, "visible", vf)
+    let targets: [(String, NSPoint)] = [
+        ("top edge (y so panel top = visible top + 40)", NSPoint(x: 300, y: vf.maxY - 180 + 40)),
+        ("far top (half above screen)", NSPoint(x: 300, y: sf.maxY - 90)),
+        ("left beyond edge", NSPoint(x: -200, y: 300)),
+        ("right beyond edge", NSPoint(x: sf.maxX - 300, y: 300)),
+        ("bottom beyond edge", NSPoint(x: 300, y: -100)),
+    ]
+    for (name, p) in targets {
+        pc.panel.setFrameOrigin(p)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        let o = pc.panel.frame.origin
+        print(String(format: "%@: asked (%.0f, %.0f) → got (%.0f, %.0f) %@", name, p.x, p.y, o.x, o.y,
+                     abs(o.x - p.x) > 1 || abs(o.y - p.y) > 1 ? "BLOCKED" : "ok"))
+    }
+    pc.panel.orderOut(nil)
+}
+
 let args = CommandLine.arguments
+if args.contains("--dragtest") {
+    MainActor.assumeIsolated { dragTest() }
+    exit(0)
+}
 if let i = args.firstIndex(of: "--snapshot") {
     let dir = i + 1 < args.count ? args[i + 1] : "snapshots"
     MainActor.assumeIsolated { renderSnapshots(to: dir) }

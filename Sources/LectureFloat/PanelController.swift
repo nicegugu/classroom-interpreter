@@ -4,6 +4,10 @@ import SwiftUI
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Titled windows are normally kept below the menu bar and inside the screen — an invisible wall when
+    /// dragging a subtitle overlay. Let it go anywhere; `PanelController.show()` pulls it back if it's lost.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 /// Buttons react on the first click even though the panel never activates the app.

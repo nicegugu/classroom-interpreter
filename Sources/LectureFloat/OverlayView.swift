@@ -12,19 +12,33 @@ struct OverlayView: View {
     // Note: no @State here — it's a macro, and the SwiftUI macro plugin only ships with Xcode.
     private var hovering: Bool { model.hovering }
 
+    /// Text and spacing shrink with the window below the default 720×220 (down to 55%), so a small window
+    /// still shows whole lines instead of a clipped piece of one.
+    static func scale(for size: CGSize) -> CGFloat {
+        min(1, max(0.55, min(size.height / 220, size.width / 620)))
+    }
+
     var body: some View {
+        GeometryReader { geo in
+            body(scale: Self.scale(for: geo.size))
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func body(scale s: CGFloat) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.black.opacity(model.bgOpacity))
-            content
-                .padding(.horizontal, 18)
-                .padding(.top, 24)
-                .padding(.bottom, 12)
+            content(scale: s)
+                .padding(.horizontal, max(10, 18 * s))
+                .padding(.top, max(21, 24 * s))
+                .padding(.bottom, max(6, 12 * s))
             VStack(spacing: 0) {
                 HStack(alignment: .top) {
-                    StatusBadge(model: model)
-                    Spacer(minLength: 8)
-                    if hovering && !model.locked { Toolbar(model: model, onHide: onHide, onQuit: onQuit) }
+                    let toolbar = hovering && !model.locked
+                    if !toolbar { StatusBadge(model: model, scale: s) }   // the toolbar takes the row while it's shown
+                    Spacer(minLength: 4)
+                    if toolbar { Toolbar(model: model, onHide: onHide, onQuit: onQuit) }
                 }
                 Spacer(minLength: 0)
                 ZStack(alignment: .bottomTrailing) {
@@ -46,23 +60,23 @@ struct OverlayView: View {
                 .onChanged { _ in onDrag(true) }
                 .onEnded { _ in onDrag(false) }
         )
-        .environment(\.colorScheme, .dark)
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(scale s: CGFloat) -> some View {
+        let fs = model.fontSize * s
         if case .starting(let msg) = model.phase {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(msg).font(.system(size: 14)).foregroundStyle(.white.opacity(0.8))
+                Text(msg).font(.system(size: max(11, 14 * s))).foregroundStyle(.white.opacity(0.8))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.visibleLines.isEmpty && model.partial.isEmpty {
-            Placeholder(model: model)
+            Placeholder(model: model, scale: s)
         } else {
             switch model.mode {
-            case .card: CardView(model: model, chineseOnly: false)
-            case .chineseOnly: CardView(model: model, chineseOnly: true)
-            case .subtitle: SubtitleView(model: model)
+            case .card: CardView(model: model, chineseOnly: false, fs: fs, compact: s < 0.8)
+            case .chineseOnly: CardView(model: model, chineseOnly: true, fs: fs, compact: s < 0.8)
+            case .subtitle: SubtitleView(model: model, fs: fs)
             }
         }
     }
@@ -81,6 +95,8 @@ struct ScrollState: Equatable {
 struct CardView: View {
     @ObservedObject var model: AppModel
     let chineseOnly: Bool
+    let fs: CGFloat            // effective font size (user setting × window scale)
+    let compact: Bool          // small window: icon-only "回到最新"
 
     var body: some View {
         GeometryReader { geo in
@@ -91,6 +107,12 @@ struct CardView: View {
                         .padding(.trailing, 8)                                           // room for the scroller
                 }
                 .scrollIndicators(.automatic)
+                .mask(alignment: .top) {                                     // a line cut off at the top fades out
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: max(6, fs * 0.6))
+                        Rectangle()
+                    }
+                }
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }   // start at the newest; later moves are ours (follow) or the user's
                 .onScrollGeometryChange(for: ScrollState.self) { g in
                     ScrollState(offset: g.contentOffset.y, contentHeight: g.contentSize.height,
@@ -108,22 +130,27 @@ struct CardView: View {
                 }
                 .onChange(of: model.visibleLines) { follow(proxy) }
                 .onChange(of: model.partial) { follow(proxy) }
-                .onChange(of: model.fontSize) { follow(proxy) }
+                .onChange(of: fs) { follow(proxy) }                 // font or window size changed
+                .onChange(of: geo.size) { follow(proxy) }
                 .overlay(alignment: .bottomTrailing) {
                     if !model.followLive {
                         Button {
                             model.followLive = true
                             proxy.scrollTo("bottom", anchor: .bottom)
                         } label: {
-                            Label("回到最新", systemImage: "arrow.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.22), in: Capsule())
+                            Group {
+                                if compact { Image(systemName: "arrow.down") } else { Label("回到最新", systemImage: "arrow.down") }
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, compact ? 6 : 9)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.25)))
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.white)
-                        .padding(.trailing, 30)          // clear of the resize grip in the corner
+                        .help("回到最新，继续自动跟随")
+                        .padding(.trailing, compact ? 22 : 30)       // clear of the resize grip in the corner
                     }
                 }
             }
@@ -135,10 +162,9 @@ struct CardView: View {
     }
 
     private var lines: some View {
-        let fs = model.fontSize
-        return VStack(alignment: .leading, spacing: fs * 0.5) {
+        VStack(alignment: .leading, spacing: fs * 0.5) {
             ForEach(model.visibleLines) { line in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: max(1, fs * 0.15)) {
                     let untranslated = line.done && line.zh == nil
                     if (model.showEnglish && !chineseOnly) || untranslated {
                         Text(line.en)
@@ -176,11 +202,11 @@ struct CardView: View {
 /// One sentence at a time, centered, like movie subtitles.
 struct SubtitleView: View {
     @ObservedObject var model: AppModel
+    let fs: CGFloat
 
     var body: some View {
-        let fs = model.fontSize
         let latest = model.visibleLines.last(where: { $0.zh != nil }) ?? model.visibleLines.last
-        VStack(spacing: 6) {
+        VStack(spacing: fs * 0.3) {
             Text(latest?.zh ?? latest?.en ?? "…")
                 .font(.system(size: fs * 1.1, weight: .semibold))
                 .foregroundStyle(.white)
@@ -201,12 +227,16 @@ struct SubtitleView: View {
 
 struct Placeholder: View {
     @ObservedObject var model: AppModel
+    let scale: CGFloat
     var body: some View {
-        VStack(spacing: 6) {
-            Text("课堂同传").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-            Text("术语表：\(model.course.name) · 音频：\(model.useSystemAudio ? "电脑声音" : "麦克风")").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
-            Text("点右上角 ▶ 或按 ⌃⌥S 开始录音").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+        VStack(spacing: 6 * scale) {
+            Text("课堂同传").font(.system(size: max(12, 17 * scale), weight: .semibold)).foregroundStyle(.white)
+            Text("术语表：\(model.course.name) · 音频：\(model.useSystemAudio ? "电脑声音" : "麦克风")")
+                .font(.system(size: max(10, 12 * scale))).foregroundStyle(.white.opacity(0.6))
+            Text("点右上角 ▶ 或按 ⌃⌥S 开始录音").font(.system(size: max(10, 12 * scale))).foregroundStyle(.white.opacity(0.6))
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -215,6 +245,7 @@ struct Placeholder: View {
 
 struct StatusBadge: View {
     @ObservedObject var model: AppModel
+    var scale: CGFloat = 1
     var body: some View {
         HStack(spacing: 6) {
             switch model.phase {
@@ -230,7 +261,7 @@ struct StatusBadge: View {
             }
             if model.locked { Image(systemName: "lock.fill").font(.system(size: 9)) }
         }
-        .font(.system(size: 11))
+        .font(.system(size: max(9, 11 * scale)))
         .foregroundStyle(.white.opacity(0.65))
     }
 }
