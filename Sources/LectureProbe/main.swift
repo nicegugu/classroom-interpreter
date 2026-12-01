@@ -50,13 +50,14 @@ func runFile(_ o: RunOptions) async throws {
     let audioSeconds = Double(file.length) / srcFormat.sampleRate
     let chunkFrames = AVAudioFrameCount(srcFormat.sampleRate * 0.1)
 
+    let gain = AutoGain()
     try await session.begin()
     var framesSent: AVAudioFramePosition = 0
     while file.framePosition < file.length {
         guard let buf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: chunkFrames) else { break }
         try file.read(into: buf, frameCount: chunkFrames)
         if buf.frameLength == 0 { break }
-        session.feed(buf)
+        session.feed(o.autoGain ? gain.process(buf) : buf)
         framesSent += AVAudioFramePosition(buf.frameLength)
         if o.realtime {
             let ahead = Double(framesSent) / srcFormat.sampleRate - session.wall()
@@ -81,7 +82,14 @@ func live(_ o: RunOptions) async throws {
     let tag = o.tag.isEmpty ? "live_" + timestampTag() : o.tag
     print("正在加载识别模型和翻译模型…")
     let (session, drain) = try await makeSession(o, tag: tag, display: display)
-    let mic = MicCapture()
+    let mic: AudioCapture
+    if o.systemAudio {
+        mic = SystemAudioCapture()
+    } else {
+        let m = MicCapture()
+        m.autoGain = o.autoGain
+        mic = m
+    }
 
     try await session.begin()
     try mic.start(feeding: session, recordingBase: "\(o.outDir)/\(tag)", voiceProcessing: o.voiceProcessing)
@@ -150,6 +158,8 @@ while let a = it.next() {
     case "--tag": o.tag = it.next() ?? o.tag
     case "--duration": o.duration = Double(it.next() ?? "")
     case "--vp": o.voiceProcessing = true
+    case "--no-agc": o.autoGain = false
+    case "--system": o.systemAudio = true
     default: o.audio = a
     }
 }

@@ -19,9 +19,22 @@ public func openRecording(base: String, format: AVAudioFormat) throws -> (AVAudi
     return (f, base + ".caf")
 }
 
-/// Default microphone → session, while saving a recording next to the transcript.
-public final class MicCapture: @unchecked Sendable {
+/// Where lecture audio comes from. Implementations feed the session and save a raw recording.
+public protocol AudioCapture: AnyObject, Sendable {
+    var meter: LevelMeter { get }
+    var gain: AutoGain { get }
+    var recordingPath: String { get }
+    var deviceName: String { get }
+    var sampleRate: Double { get }
+    func start(feeding session: Session, recordingBase: String, voiceProcessing: Bool) throws
+    @discardableResult func stop() -> Double
+}
+
+/// Default microphone → (auto gain) → session, while saving the raw recording next to the transcript.
+public final class MicCapture: AudioCapture, @unchecked Sendable {
     public let meter = LevelMeter()
+    public let gain = AutoGain()
+    public var autoGain = true
     public private(set) var recordingPath = ""
     public private(set) var deviceName = ""
     public private(set) var sampleRate: Double = 48_000
@@ -52,12 +65,12 @@ public final class MicCapture: @unchecked Sendable {
         file = rec
         recordingPath = path
         deviceName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "默认麦克风"
-        let meter = self.meter, frames = self.frames
+        let meter = self.meter, frames = self.frames, gain = self.gain, useGain = autoGain
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buf, _ in
-            try? rec.write(from: buf)
+            try? rec.write(from: buf)                       // raw audio, for re-analysis later
             meter.update(buf)
             frames.add(Int(buf.frameLength))
-            session.feed(buf)
+            session.feed(useGain ? gain.process(buf) : buf)
         }
         engine.prepare()
         try engine.start()

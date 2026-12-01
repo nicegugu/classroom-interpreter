@@ -17,6 +17,8 @@ public struct RunOptions {
     public var tag = ""
     public var duration: Double? = nil
     public var voiceProcessing = false
+    public var autoGain = true            // microphone / file: lift a distant speaker (AutoGain)
+    public var systemAudio = false        // live: capture what the Mac is playing instead of the microphone
     public init() {}
 }
 

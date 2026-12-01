@@ -52,10 +52,15 @@ final class AppModel: ObservableObject {
     @Published var showEnglish: Bool { didSet { defaults.set(showEnglish, forKey: "showEnglish") } }
     @Published var courseID: String { didSet { defaults.set(courseID, forKey: "course") } }
     @Published var hideFromCapture: Bool { didSet { defaults.set(hideFromCapture, forKey: "hideFromCapture") } }
+    /// Audio source: microphone (in-person lecture) or what the Mac is playing (online lecture / recording).
+    @Published var useSystemAudio: Bool { didSet { defaults.set(useSystemAudio, forKey: "systemAudio") } }
+    @Published var autoGain: Bool { didSet { defaults.set(autoGain, forKey: "autoGain") } }
 
     private let defaults = UserDefaults.standard
     private var session: Session?
-    private var mic: MicCapture?
+    private var mic: AudioCapture?
+    private var quietSince: Double?            // speech level stayed low since (elapsed seconds)
+    private var warnedQuiet = false
     private var eventCont: AsyncStream<SessionEvent>.Continuation?
     private var ticker: Task<Void, Never>?
     private var noSleep: NSObjectProtocol?     // keeps the Mac awake while recording (no keyboard use during a lecture)
@@ -67,6 +72,8 @@ final class AppModel: ObservableObject {
         showEnglish = defaults.object(forKey: "showEnglish") as? Bool ?? true
         courseID = defaults.string(forKey: "course") ?? ""
         hideFromCapture = defaults.bool(forKey: "hideFromCapture")
+        useSystemAudio = defaults.bool(forKey: "systemAudio")
+        autoGain = defaults.object(forKey: "autoGain") as? Bool ?? true
     }
 
     var isRecording: Bool { phase == .recording }
@@ -95,8 +102,12 @@ final class AppModel: ObservableObject {
         banner = nil
         var newSession: Session?
         do {
-            phase = .starting("请求麦克风权限…")
-            try await MicCapture.ensurePermission()
+            if !useSystemAudio {
+                phase = .starting("请求麦克风权限…")
+                try await MicCapture.ensurePermission()
+            }
+            quietSince = nil
+            warnedQuiet = false
 
             var o = RunOptions()
             o.translate = true
@@ -117,10 +128,18 @@ final class AppModel: ObservableObject {
             let s = try await Session(o, tag: tag) { cont.yield($0) }
             newSession = s
             try await s.begin()
-            let m = MicCapture()
-            try m.start(feeding: s, recordingBase: Paths.records.appendingPathComponent(tag).path)
+            let m: AudioCapture
+            if useSystemAudio {
+                m = SystemAudioCapture()
+            } else {
+                let mc = MicCapture()
+                mc.autoGain = autoGain
+                m = mc
+            }
+            try m.start(feeding: s, recordingBase: Paths.records.appendingPathComponent(tag).path, voiceProcessing: false)
             session = s
             mic = m
+            if useSystemAudio { showBanner("正在转录电脑播放的声音", seconds: 4) }
             noSleep = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "正在录课")
             phase = .recording
             ticker = Task { [weak self] in
@@ -128,6 +147,7 @@ final class AppModel: ObservableObject {
                     guard let self, let s = self.session, let m = self.mic else { return }
                     self.elapsed = s.wall()
                     self.level = m.meter.level
+                    self.checkQuiet(m)
                     try? await Task.sleep(for: .milliseconds(200))
                 }
             }
@@ -159,6 +179,21 @@ final class AppModel: ObservableObject {
         mic = nil
         partial = ""
         phase = .idle
+    }
+
+    /// Microphone only: if the lecturer has sounded quiet for 30 s straight, suggest fixing the pickup once.
+    private func checkQuiet(_ m: AudioCapture) {
+        guard !useSystemAudio, !warnedQuiet else { return }
+        let speech = m.gain.state.speechDB
+        if speech < -42 {
+            if quietSince == nil { quietSince = elapsed }
+            if let t = quietSince, elapsed - t > 30 {
+                warnedQuiet = true
+                showBanner("收音偏小：坐近讲台、把电脑放近一点，或用外接麦克风，识别会准很多", seconds: 12)
+            }
+        } else {
+            quietSince = nil
+        }
     }
 
     private func apply(_ e: SessionEvent) {

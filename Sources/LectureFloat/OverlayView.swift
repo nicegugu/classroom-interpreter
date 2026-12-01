@@ -204,7 +204,7 @@ struct Placeholder: View {
     var body: some View {
         VStack(spacing: 6) {
             Text("课堂同传").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-            Text("术语表：\(model.course.name)").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+            Text("术语表：\(model.course.name) · 音频：\(model.useSystemAudio ? "电脑声音" : "麦克风")").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
             Text("点右上角 ▶ 或按 ⌃⌥S 开始录音").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

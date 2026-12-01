@@ -76,6 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if m.isRecording {
             menu.addItem(disabled("录音中 \(LectureCoreClock.string(m.elapsed)) · \(m.course.name)"))
         }
+        let sources = [
+            item("麦克风（线下上课）", #selector(setSource(_:)), on: !m.useSystemAudio, value: false),
+            item("电脑声音（网课、录播、视频）", #selector(setSource(_:)), on: m.useSystemAudio, value: true),
+        ]
+        if m.isRecording || m.isBusy { sources.forEach { $0.isEnabled = false } }
+        menu.addItem(submenu("音频来源：\(m.useSystemAudio ? "电脑声音" : "麦克风")", sources))
+        menu.addItem(item("麦克风自动增益（离讲台远时更清楚）", #selector(toggleAutoGain), on: m.autoGain))
         menu.addItem(.separator())
 
         menu.addItem(item("显示悬浮窗", #selector(toggleVisible), key: "f", on: panel.isVisible))
@@ -145,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleRecording() { model.toggleRecording() }
     @objc private func toggleVisible() { panel.toggleVisible() }
+    @objc private func setSource(_ s: NSMenuItem) { if let v = s.representedObject as? Bool { model.useSystemAudio = v } }
+    @objc private func toggleAutoGain() { model.autoGain.toggle() }
     @objc private func enlarge() { panel.scale(1.15) }
     @objc private func shrink() { panel.scale(1 / 1.15) }
     @objc private func applyPreset(_ s: NSMenuItem) {
