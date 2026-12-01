@@ -60,15 +60,74 @@ struct OverlayView: View {
 
 // MARK: - Modes
 
-/// Newest sentences at the bottom; older ones scroll off the top.
+struct ScrollState: Equatable {
+    var offset: CGFloat
+    var contentHeight: CGFloat
+    var atBottom: Bool
+}
+
+/// The whole lecture so far, scrollable. Follows the newest line; scroll up to read back,
+/// scroll to the bottom (or press "回到最新") to follow again.
 struct CardView: View {
     @ObservedObject var model: AppModel
     let chineseOnly: Bool
 
     var body: some View {
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    lines
+                        .frame(minHeight: geo.size.height, alignment: .bottomLeading)   // few lines → sit at the bottom
+                        .padding(.trailing, 8)                                           // room for the scroller
+                }
+                .scrollIndicators(.automatic)
+                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }   // start at the newest; later moves are ours (follow) or the user's
+                .onScrollGeometryChange(for: ScrollState.self) { g in
+                    ScrollState(offset: g.contentOffset.y, contentHeight: g.contentSize.height,
+                                atBottom: g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24)
+                } action: { old, new in
+                    if AppModel.debugScroll { print("scroll", old, "→", new, "follow", model.followLive) }
+                    model.scrolledToBottom = new.atBottom
+                    if new.atBottom {
+                        if !model.followLive { model.followLive = true }        // back at the newest line → follow again
+                    } else if abs(new.contentHeight - old.contentHeight) < 1 && new.offset < old.offset - 1 {
+                        model.followLive = false                                 // content unchanged but moved up → user is reading back
+                    }
+                    // Content grew while following: keep following; onChange below scrolls to the new bottom.
+                    // (Judged from positions, not scroll phases: a plain mouse wheel doesn't report phases.)
+                }
+                .onChange(of: model.visibleLines) { follow(proxy) }
+                .onChange(of: model.partial) { follow(proxy) }
+                .onChange(of: model.fontSize) { follow(proxy) }
+                .overlay(alignment: .bottomTrailing) {
+                    if !model.followLive {
+                        Button {
+                            model.followLive = true
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        } label: {
+                            Label("回到最新", systemImage: "arrow.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color.white.opacity(0.22), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(.trailing, 12)
+                    }
+                }
+            }
+        }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        if model.followLive { proxy.scrollTo("bottom", anchor: .bottom) }
+    }
+
+    private var lines: some View {
         let fs = model.fontSize
-        VStack(alignment: .leading, spacing: fs * 0.5) {
-            ForEach(model.visibleLines.suffix(8)) { line in
+        return VStack(alignment: .leading, spacing: fs * 0.5) {
+            ForEach(model.visibleLines) { line in
                 VStack(alignment: .leading, spacing: 3) {
                     let untranslated = line.done && line.zh == nil
                     if (model.showEnglish && !chineseOnly) || untranslated {
@@ -98,11 +157,9 @@ struct CardView: View {
                     .truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Color.clear.frame(height: 1).id("bottom")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .clipped()
         .shadow(color: .black.opacity(0.55), radius: 1.5, y: 1)
-        .animation(.easeOut(duration: 0.18), value: model.visibleLines)
     }
 }
 
@@ -195,7 +252,7 @@ struct Toolbar: View {
             button("textformat.size.larger", "字号增大") { model.fontSize = min(48, model.fontSize + 2) }
             button(model.showEnglish ? "character.bubble.fill" : "character.bubble", model.showEnglish ? "隐藏英文原文" : "显示英文原文") { model.showEnglish.toggle() }
             button("lock.open", "锁定：鼠标穿透（⌃⌥L 解锁）") { model.locked = true }
-            button("xmark", "隐藏悬浮窗（⌃⌥F 显示）") { onHide() }
+            button("xmark", "隐藏悬浮窗（按 ⌃⌥F 或再次打开 App 恢复）") { onHide() }
         }
         .padding(3)
         .background(Color.black.opacity(0.55), in: Capsule())

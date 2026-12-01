@@ -32,6 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.$phase.sink { [weak self] in self?.updateIcon($0) }.store(in: &bag)
     }
 
+    /// Opening the app again (double-click, Spotlight, `open`) while it's already running.
+    /// It has no Dock icon and its menu bar icon can hide behind the notch, so this must always bring the panel back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        model.locked = false
+        panel.show()
+        return true
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model.isRecording else { return .terminateNow }
         Task {

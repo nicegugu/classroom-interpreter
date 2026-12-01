@@ -13,16 +13,26 @@ enum LectureCoreClock { static func string(_ t: Double) -> String { clockString(
 @MainActor
 func renderSnapshots(to dir: String) {
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    func save(_ name: String, _ model: AppModel, size: CGSize = CGSize(width: 720, height: 220)) {
+    // Rendered in a real (off-screen) window: ImageRenderer can't draw AppKit-backed views such as ScrollView.
+    func scrollView(in view: NSView) -> NSScrollView? {
+        if let s = view as? NSScrollView { return s }
+        for sub in view.subviews { if let s = scrollView(in: sub) { return s } }
+        return nil
+    }
+    func save(_ name: String, _ model: AppModel, size: CGSize = CGSize(width: 720, height: 220), after: ((NSView) -> Void)? = nil) {
         let view = ZStack {
             LinearGradient(colors: [Color(white: 0.85), Color(red: 0.55, green: 0.65, blue: 0.8)], startPoint: .topLeading, endPoint: .bottomTrailing)
             OverlayView(model: model).padding(20)
         }
-        .frame(width: size.width + 40, height: size.height + 40)
-        let r = ImageRenderer(content: view)
-        r.scale = 2
-        guard let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { print("render failed:", name); return }
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: size.width + 40, height: size.height + 40)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))      // let SwiftUI lay out and scroll
+        if let after { after(host); RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { print("render failed:", name); return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { print("render failed:", name); return }
         try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
         print("wrote", name + ".png")
     }
@@ -34,6 +44,38 @@ func renderSnapshots(to dir: String) {
         m.loadSample(partial: mode == .subtitle ? "" : "and if I run this I get this result, okay, so")
         save("\(mode == .card ? 1 : mode == .subtitle ? 2 : 3)_\(mode.rawValue)", m, size: mode == .subtitle ? CGSize(width: 720, height: 120) : CGSize(width: 720, height: 220))
     }
+    // Long lecture: should show the newest lines at the bottom, older ones scrollable above.
+    // (Each AppModel reads the shared preferences, so set the style explicitly.)
+    let long = AppModel()
+    long.mode = .card
+    long.loadSample(partial: "and if I run this I get this result, okay, so", extra: 20)
+    save("4_card_long_follow", long)
+    // A new sentence arrives while following → view should move to it.
+    save("5_card_long_new_line", long) { _ in
+        long.loadSample(partial: "", extra: 21)
+    }
+    // User scrolls up → following stops, "回到最新" appears; a new sentence must NOT yank the view down.
+    AppModel.debugScroll = true
+    let reading = AppModel()
+    reading.mode = .card
+    reading.loadSample(partial: "", extra: 20)
+    save("6_card_reading_back", reading) { host in
+        guard let sv = scrollView(in: host) else { print("no NSScrollView found"); return }
+        let doc = sv.documentView?.frame ?? .zero
+        print("scrollview: doc", doc, "flipped", sv.documentView?.isFlipped ?? false, "clip before", sv.contentView.bounds.origin)
+        let top = (sv.documentView?.isFlipped ?? true) ? 0 : max(0, doc.height - sv.contentView.bounds.height)
+        // Scroll up in a few steps, like a wheel would.
+        for step in 1...4 {
+            let y = sv.contentView.bounds.origin.y + ((sv.documentView?.isFlipped ?? true) ? -60 : 60)
+            sv.contentView.scroll(to: NSPoint(x: 0, y: step == 4 ? top : y))
+            sv.reflectScrolledClipView(sv.contentView)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        }
+        print("clip after", sv.contentView.bounds.origin, "followLive", reading.followLive, "atBottom", reading.scrolledToBottom)
+        print("--- new sentence arrives ---")
+        reading.loadSample(partial: "", extra: 21)
+    }
+    print("after scrolling up: followLive =", reading.followLive)
 }
 
 let args = CommandLine.arguments

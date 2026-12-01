@@ -43,15 +43,33 @@ final class PanelController {
         host.sizingOptions = []          // the window size is the user's, not SwiftUI's
         panel.contentView = host
 
-        if !panel.setFrameUsingName("LectureFloatPanel"), let screen = NSScreen.main {
-            let vf = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: vf.midX - 360, y: vf.minY + 60))
-        }
+        if !panel.setFrameUsingName("LectureFloatPanel") { moveToDefaultPosition() }
         panel.setFrameAutosaveName("LectureFloatPanel")
     }
 
     var isVisible: Bool { panel.isVisible }
-    func show() { panel.orderFrontRegardless() }
+
+    func show() {
+        ensureOnScreen()
+        panel.orderFrontRegardless()
+    }
+
+    /// Bottom-center of the main screen.
+    private func moveToDefaultPosition() {
+        guard let vf = NSScreen.main?.visibleFrame else { return }
+        let w = min(720, vf.width - 40), h = min(220, vf.height / 3)
+        panel.setFrame(NSRect(x: vf.midX - w / 2, y: vf.minY + 60, width: w, height: h), display: true)
+    }
+
+    /// A remembered position can end up off-screen (external monitor unplugged, resolution changed).
+    private func ensureOnScreen() {
+        let f = panel.frame
+        let visibleEnough = NSScreen.screens.contains { s in
+            let i = s.visibleFrame.intersection(f)
+            return i.width >= 120 && i.height >= 60
+        }
+        if !visibleEnough { moveToDefaultPosition() }
+    }
     func hide() { panel.orderOut(nil) }
     func toggleVisible() { isVisible ? hide() : show() }
 

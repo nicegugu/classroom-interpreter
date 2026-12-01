@@ -38,6 +38,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: URL?
     @Published var locked = false
     @Published var hovering = false     // mouse over the overlay → show its toolbar
+    /// Card view keeps scrolling to the newest line until the user scrolls up; scrolling back to the bottom resumes it.
+    @Published var followLive = true
+    var scrolledToBottom = true         // updated on every scroll; not @Published to avoid re-render loops
+    static var debugScroll = false      // --snapshot prints scroll geometry changes
 
     // Persisted preferences
     @Published var mode: DisplayMode { didSet { defaults.set(mode.rawValue, forKey: "mode") } }
@@ -83,6 +87,7 @@ final class AppModel: ObservableObject {
     func start() async {
         guard phase == .idle else { return }
         lines = []
+        followLive = true
         partial = ""
         elapsed = 0
         banner = nil
@@ -210,8 +215,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Preview data (for --snapshot)
 
-    func loadSample(partial p: String) {
-        lines = [
+    func loadSample(partial p: String, extra: Int = 0) {
+        let older = (0..<extra).map { i in
+            Line(id: 100 + i, start: Double(i * 20), en: "Earlier sentence number \(i + 1) about graph projections and PageRank.",
+                 zh: "第 \(i + 1) 句较早的内容，讲的是图投影和 PageRank。", done: true, filler: false)
+        }
+        lines = older + [
             Line(id: 1, start: 350, en: "Run an experiment in practice using Neo4j.", zh: "在实践中用 Neo4j 运行一个实验。", done: true, filler: false),
             Line(id: 2, start: 354, en: "Neo4j is a platform with a large set of libraries, one of these is Graph Data Science.", zh: "Neo4j 是一个有很多库的平台，其中之一就是图数据科学。", done: true, filler: false),
             Line(id: 3, start: 360, en: "Okay?", zh: nil, done: true, filler: true),
