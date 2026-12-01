@@ -40,10 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    /// Any quit (including logout/shutdown): never lose a lecture — finish recording and saving first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model.isRecording else { return .terminateNow }
+        guard model.isRecording || model.phase == .stopping else { return .terminateNow }
         Task {
-            await model.stop()       // save the lecture before quitting
+            if model.isRecording { await model.stop() }
+            while model.phase == .stopping { try? await Task.sleep(for: .milliseconds(100)) }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -100,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(last)
         menu.addItem(item("打开记录文件夹", #selector(openRecords)))
         menu.addItem(.separator())
-        menu.addItem(item("退出课堂同传", #selector(quit), key: "q", modifiers: [.command]))
+        menu.addItem(item("退出并打开记录文件夹", #selector(quit), key: "q", modifiers: [.command]))
     }
 
     private func item(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = [.control, .option],
@@ -139,5 +141,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openTerms() { model.openTermsFolder() }
     @objc private func openLast() { model.openLastRecord() }
     @objc private func openRecords() { model.openRecordsFolder() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { Task { await model.quitAndReveal() } }   // a menu click is deliberate: no second confirm
 }

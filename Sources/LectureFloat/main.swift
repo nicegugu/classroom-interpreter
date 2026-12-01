@@ -1,6 +1,7 @@
 // 课堂同传 (LectureFloat) — menu bar app with a floating, always-on-top bilingual subtitle window.
 //
-//   ⌃⌥S  开始 / 停止并保存      ⌃⌥F  显示 / 隐藏悬浮窗      ⌃⌥L  锁定（鼠标穿透）/ 解锁
+//   ⌃⌥S  开始 / 停止并保存      ⌃⌥F  显示 / 隐藏悬浮窗（隐藏后在后台继续运行）      ⌃⌥L  锁定（鼠标穿透）/ 解锁
+//   工具栏 ⏻ / 菜单「退出并打开记录文件夹」：保存后退出，并在访达里选中最新的记录
 //
 // `LectureFloat --snapshot <dir>` renders the overlay in each style to PNG files and exits (no window, no mic).
 
@@ -76,6 +77,13 @@ func renderSnapshots(to dir: String) {
         reading.loadSample(partial: "", extra: 21)
     }
     print("after scrolling up: followLive =", reading.followLive)
+    AppModel.debugScroll = false
+    // Toolbar (shown on hover), while recording.
+    let hover = AppModel()
+    hover.mode = .card
+    hover.loadSample(partial: "and if I run this I get this result, okay, so")
+    hover.hovering = true
+    save("7_toolbar_hover", hover)
 }
 
 let args = CommandLine.arguments

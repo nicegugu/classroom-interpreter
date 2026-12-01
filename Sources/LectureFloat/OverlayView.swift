@@ -5,7 +5,8 @@ import SwiftUI
 struct OverlayView: View {
     @ObservedObject var model: AppModel
     var onDrag: (Bool) -> Void = { _ in }    // true while dragging, false at the end
-    var onHide: () -> Void = {}
+    var onHide: () -> Void = {}         // hide the overlay; the app keeps running in the background
+    var onQuit: () -> Void = {}         // quit the app (saves first) and show the record in Finder
 
     // Note: no @State here — it's a macro, and the SwiftUI macro plugin only ships with Xcode.
     private var hovering: Bool { model.hovering }
@@ -22,7 +23,7 @@ struct OverlayView: View {
                 HStack(alignment: .top) {
                     StatusBadge(model: model)
                     Spacer(minLength: 8)
-                    if hovering && !model.locked { Toolbar(model: model, onHide: onHide) }
+                    if hovering && !model.locked { Toolbar(model: model, onHide: onHide, onQuit: onQuit) }
                 }
                 Spacer(minLength: 0)
                 if let b = model.banner { BannerView(text: b, model: model) }
@@ -242,6 +243,7 @@ struct LevelBar: View {
 struct Toolbar: View {
     @ObservedObject var model: AppModel
     let onHide: () -> Void
+    let onQuit: () -> Void
 
     var body: some View {
         HStack(spacing: 1) {
@@ -252,7 +254,8 @@ struct Toolbar: View {
             button("textformat.size.larger", "字号增大") { model.fontSize = min(48, model.fontSize + 2) }
             button(model.showEnglish ? "character.bubble.fill" : "character.bubble", model.showEnglish ? "隐藏英文原文" : "显示英文原文") { model.showEnglish.toggle() }
             button("lock.open", "锁定：鼠标穿透（⌃⌥L 解锁）") { model.locked = true }
-            button("xmark", "隐藏悬浮窗（按 ⌃⌥F 或再次打开 App 恢复）") { onHide() }
+            button("eye.slash", "隐藏悬浮窗，后台继续运行（按 ⌃⌥F 或再次打开 App 显示）") { onHide() }
+            button("power", model.isRecording ? "退出软件（录音中：再点一次确认，会先保存），并打开记录所在文件夹" : "退出软件，并打开记录所在文件夹") { onQuit() }
         }
         .padding(3)
         .background(Color.black.opacity(0.55), in: Capsule())

@@ -38,7 +38,8 @@ final class PanelController {
 
         let root = OverlayView(model: model,
                                onDrag: { [weak self] dragging in self?.drag(dragging) },
-                               onHide: { [weak self] in self?.hide() })
+                               onHide: { [weak self] in self?.hide() },
+                               onQuit: { [weak model] in model?.requestQuit() })
         let host = FirstMouseHostingView(rootView: root)
         host.sizingOptions = []          // the window size is the user's, not SwiftUI's
         panel.contentView = host
@@ -48,6 +49,8 @@ final class PanelController {
     }
 
     var isVisible: Bool { panel.isVisible }
+    func hide() { panel.orderOut(nil) }
+    func toggleVisible() { isVisible ? hide() : show() }
 
     func show() {
         ensureOnScreen()
@@ -70,8 +73,6 @@ final class PanelController {
         }
         if !visibleEnough { moveToDefaultPosition() }
     }
-    func hide() { panel.orderOut(nil) }
-    func toggleVisible() { isVisible ? hide() : show() }
 
     /// Locked = clicks go through to whatever is underneath.
     func setLocked(_ locked: Bool) { panel.ignoresMouseEvents = locked }

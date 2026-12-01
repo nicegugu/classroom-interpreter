@@ -176,6 +176,50 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Quit
+
+    private var quitArmed = false
+
+    /// Quit button on the overlay. Quits right away, except mid-lecture: then the first click only asks for a second
+    /// one (a stray click shouldn't end the recording).
+    func requestQuit() {
+        if isRecording && !quitArmed {
+            quitArmed = true
+            showBanner("正在录音：4 秒内再点一次 ⏻ 就停止、保存并退出", seconds: 4)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                self?.quitArmed = false
+            }
+            return
+        }
+        Task { await quitAndReveal() }
+    }
+
+    /// Stop and save (if recording), show the latest record in Finder, then quit.
+    func quitAndReveal() async {
+        if isRecording { await stop() }
+        while phase == .stopping { try? await Task.sleep(for: .milliseconds(100)) }   // a save already in progress
+        revealLatestRecord()
+        NSApp.terminate(nil)
+    }
+
+    /// Finder window on the Records folder with the newest bilingual record (.md) selected.
+    func revealLatestRecord() {
+        let fm = FileManager.default
+        let mds = ((try? fm.contentsOfDirectory(at: Paths.records, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "md" }
+        let newest = lastRecord ?? mds.max { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        if let newest, fm.fileExists(atPath: newest.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([newest])
+        } else {
+            NSWorkspace.shared.open(Paths.records)      // nothing recorded yet: just open the folder
+        }
+    }
+
     func showBanner(_ text: String, seconds: Double = 6) {
         banner = text
         Task { [weak self] in
