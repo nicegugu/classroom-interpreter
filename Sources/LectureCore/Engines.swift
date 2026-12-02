@@ -92,7 +92,7 @@ actor Translator {
         user += "待翻译：\(sentence)"
         // Previous sentences go in as earlier chat turns, so the model sees context but only translates the new line.
         var messages: [[String: String]] = []
-        for h in history.suffix(3) {
+        for h in history.suffix(1) {          // one previous turn is enough context; more makes every call slower
             messages.append(["role": "user", "content": "待翻译：\(h.en)"])
             messages.append(["role": "assistant", "content": h.zh])
         }
@@ -128,7 +128,7 @@ actor Translator {
     private func chat(messages: [[String: String]]) async throws -> String {
         let body: [String: Any] = [
             "model": model, "stream": false, "keep_alive": "30m",
-            "options": ["temperature": 0, "num_predict": 256],
+            "options": ["temperature": 0, "num_predict": 160],
             "messages": [["role": "system", "content": system]] + messages,
         ]
         var req = URLRequest(url: url)

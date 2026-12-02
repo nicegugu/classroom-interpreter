@@ -66,6 +66,7 @@ public final class WhisperServer: @unchecked Sendable {
             .appendingPathComponent("LectureFloat/models/ggml-large-v3-turbo-q5_0.bin").path
     }
     static let binaryCandidates = ["/opt/homebrew/bin/whisper-server", "/usr/local/bin/whisper-server"]
+    static let audioContext = "1024"                // ~20 s window: best accuracy in tests, no repeats; "0" = full 30 s
     private var process: Process?
 
     public static var isInstalled: Bool {
@@ -90,8 +91,13 @@ public final class WhisperServer: @unchecked Sendable {
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
-        // -mc 0: don't condition on previous text (stops repetition loops); -sns: drop non-speech tokens.
-        p.arguments = ["-m", Self.modelPath, "--host", "127.0.0.1", "--port", "\(Self.port)", "-l", "en", "-mc", "0", "-sns"]
+        // -mc 0: don't condition on previous text (stops repetition loops); -sns: drop non-speech tokens;
+        // -ac 1024: encode a 20.5 s window instead of Whisper's fixed 30 s — our chunks are ≤ ~8.3 s (512 / 768 caused repeats),
+        // and each request gets ~4× faster (≈0.37 s instead of ≈1.5 s on an M5).
+        var args = ["-m", Self.modelPath, "--host", "127.0.0.1", "--port", "\(Self.port)", "-l", "en", "-mc", "0", "-sns"]
+        let ac = ProcessInfo.processInfo.environment["LECTURE_WHISPER_AC"] ?? Self.audioContext
+        if ac != "0" { args += ["-ac", ac] }
+        p.arguments = args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
@@ -110,7 +116,16 @@ public final class WhisperServer: @unchecked Sendable {
         p?.terminate()
     }
 
-    struct Segment { let start: Double; let end: Double; let text: String }   // seconds from the chunk start
+    struct Segment {                                   // times in seconds from the chunk start
+        let start: Double
+        let end: Double
+        let text: String
+        var avgLogprob: Double = 0
+        var noSpeechProb: Double = 0
+        /// OpenAI Whisper's rule (no-speech > 0.6 with log-prob < -1) plus a floor for very unsure text:
+        /// this is how noise and nearby chatter turn into "I'm going to go to the store".
+        var looksLikeNoise: Bool { (noSpeechProb > 0.6 && avgLogprob < -1.0) || avgLogprob < -1.5 }
+    }
 
     /// 16 kHz mono float samples → timed segments (Whisper's own phrase / sentence pieces).
     func transcribe(_ samples: [Float], prompt: String) async throws -> [Segment] {
@@ -134,7 +149,8 @@ public final class WhisperServer: @unchecked Sendable {
         let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let segs = (obj?["segments"] as? [[String: Any]] ?? []).compactMap { s -> Segment? in
             guard let a = s["start"] as? Double, let b = s["end"] as? Double, let t = s["text"] as? String else { return nil }
-            return Segment(start: a, end: b, text: t)
+            return Segment(start: a, end: b, text: t,
+                           avgLogprob: s["avg_logprob"] as? Double ?? 0, noSpeechProb: s["no_speech_prob"] as? Double ?? 0)
         }
         if segs.isEmpty, let t = obj?["text"] as? String, !t.isEmpty {
             return [Segment(start: 0, end: Double(samples.count) / 16_000, text: t)]
@@ -159,8 +175,8 @@ public final class WhisperServer: @unchecked Sendable {
     }
 }
 
-/// Streams with Whisper by cutting speech at pauses: partial text about every 1.2 s while someone is talking,
-/// a final result when they pause (0.6 s) or after 15 s of continuous speech.
+/// Streams with Whisper by cutting speech at pauses: partial text about every second while someone is talking,
+/// a final result when they pause (0.45 s) or after 8 s of continuous speech (cut at the quietest moment).
 final class WhisperRecognizer: Recognizer, @unchecked Sendable {
     let results: AsyncThrowingStream<ASRResult, Error>
     private let resultsCont: AsyncThrowingStream<ASRResult, Error>.Continuation
@@ -190,6 +206,8 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
     // Shared with the worker.
     private var latestPartial = 0
     private var pendingFinals = 0
+    private var lastFinalText = ""                         // for dropping words repeated across a cut
+    private var lastEmittedEnd = 0                         // next chunk never starts before this sample (queue only)
     private var uttFrames: [(sample: Int, db: Float)] = [] // per-frame level of the current utterance, for smart cuts
     private let pauseToCut = 0.45                          // seconds of quiet that end a sentence
     private let maxUtterance = 8.0                         // then cut at the quietest moment of the last 1.5 s
@@ -221,15 +239,40 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
         }
     }
 
-    /// One Whisper answer → one result. Chunks never overlap, so nothing is transcribed twice.
+    /// One Whisper answer → one result. Chunks don't overlap; words Whisper still repeats across a cut are dropped.
     private func process(_ job: Job, _ segments: [WhisperServer.Segment]) -> [ASRResult] {
         lock.lock()
         if job.isFinal { pendingFinals -= 1 }
+        let previous = lastFinalText
         lock.unlock()
         let seconds = Double(job.endSample - job.startSample) / rate
-        let text = WhisperRecognizer.clean(segments.map(\.text).joined(), seconds: seconds)
+        if job.isFinal, ProcessInfo.processInfo.environment["LECTURE_WHISPER_DEBUG"] != nil {
+            for s in segments { elog(String(format: "seg lp=%.2f ns=%.2f dur=%.1f %@", s.avgLogprob, s.noSpeechProb, s.end - s.start, s.text)) }
+        }
+        var text = WhisperRecognizer.clean(segments.filter { !$0.looksLikeNoise }.map(\.text).joined(), seconds: seconds)
+        text = WhisperRecognizer.dropOverlap(previous: previous, next: text)
         if text.isEmpty { return [] }
+        if job.isFinal { lock.lock(); lastFinalText = text; lock.unlock() }
         return [ASRResult(text: text, start: Double(job.startSample) / rate, end: Double(job.endSample) / rate, isFinal: job.isFinal)]
+    }
+
+    /// "…the order. The core idea" + "idea is self-attention" → "is self-attention". Also drops an exact repeat.
+    static func dropOverlap(previous: String, next: String) -> String {
+        func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }
+        let p = words(previous), n = words(next)
+        guard !p.isEmpty, !n.isEmpty else { return next }
+        if n == p || (n.count >= 6 && previous.lowercased().contains(next.lowercased())) { return "" }
+        for k in stride(from: min(6, p.count, n.count), through: 1, by: -1) where Array(p.suffix(k)) == Array(n.prefix(k)) {
+            if k == 1 && n[0].count <= 3 { break }       // a lone "the"/"and" repeating is usually real speech
+            // Remove the first k words from `next`, keeping its original casing/punctuation for the rest.
+            var remaining = Substring(next)
+            for _ in 0..<k {
+                guard let r = remaining.range(of: "[A-Za-z0-9']+", options: .regularExpression) else { break }
+                remaining = remaining[r.upperBound...]
+            }
+            return remaining.trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:"))
+        }
+        return next
     }
 
     func feed(_ buf: AVAudioPCMBuffer) {
@@ -282,7 +325,7 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
             if !inSpeech {
                 if db > noiseDB + 9 {
                     inSpeech = true
-                    uttStart = max(bufferStart, analyzed - frame - Int(0.3 * rate))   // 0.3 s pre-roll
+                    uttStart = max(bufferStart, lastEmittedEnd, analyzed - frame - Int(0.3 * rate))   // 0.3 s pre-roll, no overlap
                     silenceFrames = 0
                     lastPartialAt = analyzed
                     uttFrames = []
@@ -305,7 +348,7 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
                     lastPartialAt = analyzed
                     uttFrames.removeAll { $0.sample <= cut }
                     trim(before: cut - Int(0.3 * rate))
-                } else if uttLength >= 1.0 && Double(analyzed - lastPartialAt) / rate >= 1.2 {
+                } else if uttLength >= 0.8 && Double(analyzed - lastPartialAt) / rate >= 1.5 {   // partials: display only
                     emit(from: uttStart, to: analyzed, final: false)
                     lastPartialAt = analyzed
                 }
@@ -318,6 +361,7 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
         let lo = max(a, bufferStart) - bufferStart, hi = min(b, bufferStart + samples.count) - bufferStart
         guard hi > lo else { return }
         let chunk = Array(samples[lo..<hi])
+        if final { lastEmittedEnd = max(lastEmittedEnd, b) }
         lock.lock()
         if final { pendingFinals += 1 } else { latestPartial += 1 }
         let gen = latestPartial
@@ -341,13 +385,29 @@ final class WhisperRecognizer: Recognizer, @unchecked Sendable {
         let hallucinations: Set<String> = ["thank you", "thanks for watching", "thank you for watching", "you", "bye",
                                            "i'll see you next time", "see you next time", "please subscribe", "subtitles by the amara.org community"]
         if hallucinations.contains(lower) && seconds < 3 { return "" }
-        // "A. A. A. A." loops: keep one copy of a sentence repeated 3+ times in a row.
-        let parts = t.components(separatedBy: ". ")
-        if parts.count >= 3 {
-            var out: [String] = []
-            for p in parts where out.last?.lowercased() != p.lowercased() { out.append(p) }
-            t = out.joined(separator: ". ")
+        return collapseRepeats(t)
+    }
+
+    /// Whisper's confident hallucinations on noise / nearby chatter repeat one sentence inside a chunk
+    /// ("I'm going to go to the store. I'm going to go to the store."). A lecturer rarely says the same
+    /// 4+ word sentence twice in a few seconds: keep the first copy; a chunk that is one sentence 3+ times is dropped.
+    static func collapseRepeats(_ text: String) -> String {
+        let sentences = text.replacingOccurrences(of: "([.!?])\\s+", with: "$1\n", options: .regularExpression)
+            .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard sentences.count >= 2 else { return text }
+        func key(_ s: String) -> String {
+            s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
         }
-        return t
+        var seen: [String: Int] = [:]
+        var kept: [String] = []
+        for s in sentences {
+            let k = key(s)
+            let isLong = k.split(separator: " ").count >= 4
+            seen[k, default: 0] += 1
+            if isLong && seen[k]! > 1 { continue }
+            kept.append(s)
+        }
+        if seen.count == 1, let n = seen.values.first, n >= 3, key(sentences[0]).split(separator: " ").count >= 3 { return "" }
+        return kept.joined(separator: " ")
     }
 }
