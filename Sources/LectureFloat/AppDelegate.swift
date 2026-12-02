@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
+import LectureCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -83,6 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if m.isRecording || m.isBusy { sources.forEach { $0.isEnabled = false } }
         menu.addItem(submenu("音频来源：\(m.useSystemAudio ? "电脑声音" : "麦克风")", sources))
         menu.addItem(item("麦克风自动增益（离讲台远时更清楚）", #selector(toggleAutoGain), on: m.autoGain))
+        let engines = [
+            item("系统识别（快、省电）", #selector(setEngine(_:)), on: m.engine != "whisper", value: "speech"),
+            item(WhisperServer.isInstalled ? "Whisper（更准，多占约 1GB 内存）" : "Whisper（未安装）",
+                 #selector(setEngine(_:)), on: m.engine == "whisper", value: "whisper"),
+        ]
+        if m.isRecording || m.isBusy { engines.forEach { $0.isEnabled = false } }
+        if !WhisperServer.isInstalled { engines[1].isEnabled = false }
+        menu.addItem(submenu("识别引擎：\(m.engineName)", engines))
         menu.addItem(.separator())
 
         menu.addItem(item("显示悬浮窗", #selector(toggleVisible), key: "f", on: panel.isVisible))
@@ -154,6 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleVisible() { panel.toggleVisible() }
     @objc private func setSource(_ s: NSMenuItem) { if let v = s.representedObject as? Bool { model.useSystemAudio = v } }
     @objc private func toggleAutoGain() { model.autoGain.toggle() }
+    @objc private func setEngine(_ s: NSMenuItem) { if let v = s.representedObject as? String { model.engine = v } }
+
+    func applicationWillTerminate(_ notification: Notification) { WhisperServer.shared.stop() }
     @objc private func enlarge() { panel.scale(1.15) }
     @objc private func shrink() { panel.scale(1 / 1.15) }
     @objc private func applyPreset(_ s: NSMenuItem) {

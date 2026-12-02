@@ -55,6 +55,9 @@ final class AppModel: ObservableObject {
     /// Audio source: microphone (in-person lecture) or what the Mac is playing (online lecture / recording).
     @Published var useSystemAudio: Bool { didSet { defaults.set(useSystemAudio, forKey: "systemAudio") } }
     @Published var autoGain: Bool { didSet { defaults.set(autoGain, forKey: "autoGain") } }
+    /// Speech recognizer: "speech" = Apple on-device (fast, light), "whisper" = local Whisper (more accurate, ~1 GB).
+    @Published var engine: String { didSet { defaults.set(engine, forKey: "engine") } }
+    var engineName: String { engine == "whisper" ? "Whisper" : "系统识别" }
 
     private let defaults = UserDefaults.standard
     private var session: Session?
@@ -74,6 +77,7 @@ final class AppModel: ObservableObject {
         hideFromCapture = defaults.bool(forKey: "hideFromCapture")
         useSystemAudio = defaults.bool(forKey: "systemAudio")
         autoGain = defaults.object(forKey: "autoGain") as? Bool ?? true
+        engine = defaults.string(forKey: "engine") ?? "speech"
     }
 
     var isRecording: Bool { phase == .recording }
@@ -116,6 +120,14 @@ final class AppModel: ObservableObject {
                 o.translate = false
                 showBanner("没连上 Ollama，本次只显示英文")
             }
+            if engine == "whisper" {
+                if WhisperServer.isInstalled {
+                    o.engine = "whisper"
+                    phase = .starting("启动 Whisper…")
+                } else {
+                    showBanner("没找到 Whisper（whisper-cpp 或模型），本次改用系统识别", seconds: 8)
+                }
+            }
             o.glossaries = Paths.glossaries(for: courseID)
             o.corrections = Paths.corrections(for: courseID)
             o.outDir = Paths.records.path
@@ -153,6 +165,7 @@ final class AppModel: ObservableObject {
             }
         } catch {
             if let s = newSession { _ = try? await s.end(audioSeconds: 0) }
+            WhisperServer.shared.stop()
             eventCont?.finish()
             phase = .idle
             showBanner("启动失败：\(error)", seconds: 12)

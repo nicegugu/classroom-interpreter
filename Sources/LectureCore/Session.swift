@@ -52,12 +52,8 @@ public final class Session: @unchecked Sendable {
     private let glossary: Glossary
     private let corrector: Corrector
     private let log: JSONLWriter
-    private let asrResults: AsyncThrowingStream<ASRResult, Error>
-    private let analyzer: SpeechAnalyzer
-    private let converter: AnalyzerInputConverter
+    private let recognizer: Recognizer
     private let translator: Translator?
-    private let inputStream: AsyncStream<AnalyzerInput>
-    private let inputCont: AsyncStream<AnalyzerInput>.Continuation
     private let jobStream: AsyncStream<Job>
     private let jobCont: AsyncStream<Job>.Continuation
     private let clock = ContinuousClock()
@@ -69,18 +65,9 @@ public final class Session: @unchecked Sendable {
         let glossary = try Glossary(paths: o.glossaries)
         try FileManager.default.createDirectory(atPath: o.outDir, withIntermediateDirectories: true)
 
-        var lm: SFSpeechLanguageModel.Configuration? = nil
-        if o.customLM { lm = try await buildCustomLM(terms: glossary.terms, dir: "\(o.outDir)/customlm") }
-        let (module, results) = makeRecognizer(engine: o.engine, fast: o.fast, customLM: lm)
-        let analyzer = SpeechAnalyzer(modules: [module], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
-        if o.useContext {
-            let ctx = AnalysisContext()
-            ctx.contextualStrings[.general] = glossary.terms
-            try await analyzer.setContext(ctx)
-        }
-        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
-        try await analyzer.prepareToAnalyze(in: format)
-        let converter = try await AnalyzerInputConverter.converter(compatibleWith: [module])
+        let recognizer: Recognizer = o.engine == "whisper"
+            ? try await WhisperRecognizer(glossary: glossary)
+            : try await AppleRecognizer(o, glossary: glossary)
 
         var translator: Translator? = nil
         if o.translate {
@@ -97,11 +84,8 @@ public final class Session: @unchecked Sendable {
         self.glossary = glossary
         self.corrector = try Corrector(paths: o.corrections)
         self.log = try JSONLWriter(path: "\(o.outDir)/\(tag).jsonl")
-        self.asrResults = results
-        self.analyzer = analyzer
-        self.converter = converter
+        self.recognizer = recognizer
         self.translator = translator
-        (inputStream, inputCont) = AsyncStream<AnalyzerInput>.makeStream()
         (jobStream, jobCont) = AsyncStream<Job>.makeStream()
     }
 
@@ -148,7 +132,8 @@ public final class Session: @unchecked Sendable {
             return lines
         }
 
-        resultsTask = Task { [asrResults, jobCont] in
+        let asrResults = recognizer.results
+        resultsTask = Task { [jobCont] in
             var seg = Segmenter()
             var sum = Summary()
             var nextID = 0
@@ -186,20 +171,16 @@ public final class Session: @unchecked Sendable {
             return sum
         }
 
-        try await analyzer.start(inputSequence: inputStream)
+        try await recognizer.start()
     }
 
     /// Any PCM format; converted to what the recognizer wants. Call from one thread at a time.
-    public func feed(_ buf: AVAudioPCMBuffer) {
-        do { for input in try converter.convert(buf, at: nil) { inputCont.yield(input) } }
-        catch { elog("audio convert error: \(error)") }
-    }
+    public func feed(_ buf: AVAudioPCMBuffer) { recognizer.feed(buf) }
 
     /// Stop input, wait for the last sentences to be recognized and translated, write files.
     public func end(audioSeconds: Double, notes: [String] = []) async throws -> SessionReport {
-        if let rest = try? converter.flush() { for input in rest { inputCont.yield(input) } }
-        inputCont.finish()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        try await recognizer.finish()
+        if options.engine == "whisper" { WhisperServer.shared.stop() }   // give its memory back between lectures
         let asrDone = wall()
         let sum = try await resultsTask?.value ?? Summary()
         let lines = await translateTask?.value ?? []

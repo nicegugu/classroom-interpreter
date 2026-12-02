@@ -231,7 +231,7 @@ struct Placeholder: View {
     var body: some View {
         VStack(spacing: 6 * scale) {
             Text("课堂同传").font(.system(size: max(12, 17 * scale), weight: .semibold)).foregroundStyle(.white)
-            Text("术语表：\(model.course.name) · 音频：\(model.useSystemAudio ? "电脑声音" : "麦克风")")
+            Text("术语表：\(model.course.name) · 音频：\(model.useSystemAudio ? "电脑声音" : "麦克风") · 识别：\(model.engineName)")
                 .font(.system(size: max(10, 12 * scale))).foregroundStyle(.white.opacity(0.6))
             Text("点右上角 ▶ 或按 ⌃⌥S 开始录音").font(.system(size: max(10, 12 * scale))).foregroundStyle(.white.opacity(0.6))
         }
